@@ -6,29 +6,34 @@ import numpy as np
 import plotly.graph_objects as go
 from sklearn.linear_model import LinearRegression
 
-# --- 1. 画面構成と概要説明 ---
-st.set_page_config(page_title="Nikkei 225 AI Simulator", layout="wide")
-st.title("🚀 Next-Gen Nikkei 225 Predictor")
+# --- 1. スマホ・LINE最適化設定 ---
+st.set_page_config(
+    page_title="Nikkei 225 AI Simulator", 
+    layout="wide",
+    initial_sidebar_state="collapsed" # LINEで開いた時にサイドバーを自動で閉じる
+)
 
+# CSSの修正: unsafe_allow_html=True に修正しました
 st.markdown("""
-### **このアプリについて**
-最新の機械学習ロジックにより、実績からの滑らかな連続性と「相場の勢い」を再現しました。
-* **実績値（黒線）**: 現在までの実際の価格推移。
-* **AIシミュレーション（カラー太線）**: 直近の勢いを引き継ぎ、自然なゆらぎを伴う未来予測。
-* **想定変動範囲**: ブルーの帯で、過去の傾向から算出した「通常のゆらぎ」の範囲を可視化。
-""")
+    <style>
+    /* メトリクスの文字サイズ調整 */
+    [data-testid="stMetricValue"] { font-size: 1.6rem !important; }
+    /* 全体の余白を詰めてスマホで見やすく */
+    .main .block-container { padding: 1rem 1rem !important; }
+    /* タイトルの装飾 */
+    h1 { font-size: 1.8rem !important; color: #1E3A8A; }
+    </style>
+    """, unsafe_allow_html=True)
+
+st.title("🚀 Nikkei 225 AI Predictor")
 
 # --- 2. サイドバーの設定 ---
 with st.sidebar:
-    st.header("🎛 シナリオ・パラメータ")
+    st.header("🎛 シミュレーション設定")
     prediction_days = st.slider("予測期間（日）", 30, 730, 365)
-    mode = st.radio(
-        "予測シナリオを選択", 
-        ["通常（AI予測）", "AIバブル加速（押し目あり）🚀", "AIバブル崩壊（調整と回復）📉"]
-    )
-    volatility = st.slider("市場のゆらぎ強度", 0.1, 2.0, 0.7)
-    st.markdown("---")
-    st.caption("※データ提供: Yahoo Finance / モデル: Prophet + Scikit-learn")
+    mode = st.radio("シナリオを選択", ["通常（AI予測）", "バブル加速🚀", "バブル崩壊📉"])
+    volatility = st.slider("ゆらぎ強度", 0.1, 2.0, 0.7)
+    st.info("左上の「×」で閉じてグラフを全画面で確認できます。")
 
 # --- 3. データの読み込み ---
 @st.cache_data
@@ -42,22 +47,14 @@ df_p = pd.DataFrame()
 df_p['ds'] = pd.to_datetime(df_raw.iloc[:, 0]).dt.tz_localize(None)
 df_p['y'] = pd.to_numeric(df_raw.iloc[:, 1].squeeze())
 
-# --- 4. AI予測モデルの学習 ---
-# 最近の上昇トレンドを重視するため、変化点感度（prior_scale）をやや高めに設定
-model = Prophet(
-    daily_seasonality=True, 
-    interval_width=0.8,
-    changepoint_prior_scale=0.15 
-)
+# --- 4. AI予測モデル ---
+model = Prophet(daily_seasonality=True, interval_width=0.8, changepoint_prior_scale=0.15)
 model.fit(df_p)
 future = model.make_future_dataframe(periods=prediction_days)
 forecast = model.predict(future)
 
-# --- 5. プロフェッショナルな接続・ゆらぎロジック ---
-last_date = df_p['ds'].iloc[-1]
-last_price = df_p['y'].iloc[-1]
-
-# 直近14日間のデータで「今の勢い」を線形回帰で計算
+# --- 5. 接続・ゆらぎロジック ---
+last_date, last_price = df_p['ds'].iloc[-1], df_p['y'].iloc[-1]
 X_recent = np.array(range(14)).reshape(-1, 1)
 y_recent = df_p['y'].tail(14).values
 lr_model = LinearRegression().fit(X_recent, y_recent)
@@ -65,25 +62,20 @@ current_slope = lr_model.coef_[0]
 
 is_future = forecast['ds'] > last_date
 pred_idx = forecast.index[is_future]
-
-# 株価らしい「累積的なゆらぎ」の生成（強気バイアス付き）
 np.random.seed(42)
 noise = np.cumsum(np.random.normal(18, 125 * volatility, len(pred_idx)))
 
-# シナリオ別の計算
 if mode == "通常（AI予測）":
-    line_color = "#008000" # 濃い緑
-    status_msg = "AI標準予測（強気トレンド維持）"
-elif mode == "AIバブル加速（押し目あり）🚀":
-    line_color = "#0000FF" # 青
+    line_color = "#008000"
+    status = "トレンド継続"
+elif mode == "バブル加速🚀":
+    line_color = "#0000FF"
     for i, idx in enumerate(pred_idx):
         day = i + 1
-        accel = 1 + (0.00012 * day)
-        dip = 0.025 * np.sin(day / 25)
-        forecast.loc[idx, 'yhat'] *= (accel - abs(dip))
-    status_msg = "強気相場（上昇加速シナリオ）"
-else: # AIバブル崩壊
-    line_color = "#FF0000" # 赤
+        forecast.loc[idx, 'yhat'] *= (1 + (0.00012 * day) - abs(0.025 * np.sin(day / 25)))
+    status = "上昇加速"
+else:
+    line_color = "#FF0000"
     crash_peak = prediction_days // 4
     for i, idx in enumerate(pred_idx):
         day = i + 1
@@ -93,72 +85,46 @@ else: # AIバブル崩壊
             rec_days = day - crash_peak
             factor = 0.70 + (0.15 * (1 - np.exp(-rec_days / 120)))
         forecast.loc[idx, 'yhat'] *= factor
-    status_msg = "市場調整と底打ち後の回復"
+    status = "調整と回復"
 
-# 接続部のスムージング（30日間かけて実績の勢いからAI予測へ移行）
+# 接続スムージング (30日間ブレンド)
 blend_period = 30
 for i, idx in enumerate(pred_idx[:blend_period]):
-    weight = (i + 1) / blend_period
-    momentum_price = last_price + (current_slope * (i + 1))
-    forecast.loc[idx, 'yhat'] = (momentum_price * (1 - weight)) + (forecast.loc[idx, 'yhat'] * weight)
+    w = (i + 1) / blend_period
+    forecast.loc[idx, 'yhat'] = ((last_price + current_slope * (i + 1)) * (1 - w)) + (forecast.loc[idx, 'yhat'] * w)
 
-# 全体に「ゆらぎ」を加算
 for i, idx in enumerate(pred_idx):
     forecast.loc[idx, 'yhat'] += noise[i]
 
-# --- 6. チャートの作成（Plotly） ---
+# --- 6. チャート描画 ---
 fig = go.Figure()
-
-# A. 想定変動範囲（塗りつぶし）
-fig.add_trace(go.Scatter(
-    x=forecast['ds'], y=forecast['yhat_upper'],
-    mode='lines', line=dict(width=0), showlegend=False
-))
-fig.add_trace(go.Scatter(
-    x=forecast['ds'], y=forecast['yhat_lower'], 
-    mode='lines', line=dict(width=0), 
-    fill='tonexty', fillcolor='rgba(0, 100, 255, 0.2)', # 視認性向上のための濃度設定
-    name='想定変動範囲'
-))
-
-# B. 実績値（濃い黒）
-fig.add_trace(go.Scatter(
-    x=df_p['ds'], y=df_p['y'],
-    mode='lines', 
-    line=dict(color='#000000', width=1.5),
-    name='実績値'
-))
-
-# C. AI予測値（連結処理）
+# 想定変動範囲
+fig.add_trace(go.Scatter(x=forecast['ds'], y=forecast['yhat_upper'], mode='lines', line=dict(width=0), showlegend=False))
+fig.add_trace(go.Scatter(x=forecast['ds'], y=forecast['yhat_lower'], mode='lines', line=dict(width=0), fill='tonexty', fillcolor='rgba(0, 100, 255, 0.15)', name='想定変動範囲'))
+# 実績値
+fig.add_trace(go.Scatter(x=df_p['ds'], y=df_p['y'], mode='lines', line=dict(color='#333333', width=1.5), name='実績値'))
+# 予測値
 future_dates = pd.concat([pd.Series([last_date]), forecast.loc[is_future, 'ds']])
 future_prices = pd.concat([pd.Series([last_price]), forecast.loc[is_future, 'yhat']])
+fig.add_trace(go.Scatter(x=future_dates, y=future_prices, mode='lines', line=dict(color=line_color, width=3.5), name='AI予測'))
 
-fig.add_trace(go.Scatter(
-    x=future_dates, 
-    y=future_prices,
-    mode='lines', 
-    line=dict(color=line_color, width=4),
-    name='AIシミュレーション'
-))
-
-# レイアウト調整
 fig.update_layout(
     template='plotly_white',
-    height=600,
-    margin=dict(l=10, r=10, t=20, b=20),
+    height=450, # LINE画面で見やすい高さ
+    margin=dict(l=10, r=10, t=10, b=10),
     legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
     hovermode="x unified",
+    xaxis=dict(showgrid=False),
     yaxis=dict(tickformat=',d')
 )
+fig.update_xaxes(range=[last_date - pd.Timedelta(days=500), forecast['ds'].iloc[-1]])
 
-# ズーム設定（直近1年半を表示）
-fig.update_xaxes(range=[last_date - pd.Timedelta(days=550), forecast['ds'].iloc[-1]])
+st.plotly_chart(fig, use_container_width=True, config={'displayModeBar': False})
 
-st.plotly_chart(fig, use_container_width=True)
+# --- 7. メトリクス (LINE向けにコンパクト化) ---
+st.markdown(f"#### 診断結果: **{status}**")
+m1, m2 = st.columns(2)
+m1.metric("現在価格", f"{last_price:,.0f}円")
+m2.metric(f"{prediction_days}日後", f"{future_prices.iloc[-1]:,.0f}円", f"{((future_prices.iloc[-1]-last_price)/last_price)*100:+.1f}%")
 
-# --- 7. メトリクス ---
-col1, col2, col3 = st.columns(3)
-final_p = future_prices.iloc[-1]
-with col1: st.metric("現在価格", f"{last_price:,.0f}円")
-with col2: st.metric(f"{prediction_days}日後の予測", f"{final_p:,.0f}円", f"{((final_p-last_price)/last_price)*100:+.2f}%")
-with col3: st.metric("市場診断", status_msg)
+st.caption("※過去データから算出したシミュレーションです。投資判断は自己責任でお願いします。")
